@@ -168,8 +168,12 @@ class _LifecycleOpsMixin(_MemoryBase):
         close_at = new.valid_at or new.created or datetime.now(UTC).isoformat()
         old_start = _parse_datetime(old.valid_at or old.created)
         close_dt = _parse_datetime(close_at)
-        if old_start is not None and close_dt is not None and close_dt < old_start:
-            close_at = old_start.isoformat()
+        # Validity is half-open [valid_at, invalid_at): closing AT the start
+        # (two saves in the same millisecond share `created`) leaves an empty
+        # interval and the old record vanishes from every as_of query. Close one
+        # tick (the timestamp resolution) after the start instead.
+        if old_start is not None and close_dt is not None and close_dt <= old_start:
+            close_at = (old_start + timedelta(milliseconds=1)).isoformat(timespec="milliseconds")
         return self._set_validity_metadata(
             old.id,
             valid_at=old.valid_at or old.created,

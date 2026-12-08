@@ -189,3 +189,26 @@ def test_relation_capabilities_support_explicit_opt_out(mock_memory, monkeypatch
     monkeypatch.setenv("MEMO_RELATION_ANNOTATIONS_ENABLED", "0")
     annotated = mock_memory.annotate_relations([saved])[0]
     assert "memory_relations" not in annotated.extra
+
+
+def test_supersede_within_the_same_millisecond_keeps_a_nonempty_interval(mock_memory) -> None:
+    """Two saves in the same millisecond share `created`. Closing the old
+    interval at the new record's `created` would make it `[c, c)` — empty, so the
+    superseded memory became invisible to every `as_of` query (flaky on fast CI)."""
+    from freezegun import freeze_time
+
+    with freeze_time("2026-12-08T12:00:00.123Z"):
+        old = mock_memory.save(
+            content="use the legacy orange backend", title="b0", type_="decision"
+        )
+        new = mock_memory.save(
+            content="use the current violet backend", title="b1", type_="decision"
+        )
+    assert old.created == new.created
+
+    mock_memory.compare_memories(new.id, old.id, "supersedes", reason="backend migration")
+
+    historical_ids = {
+        row.id for row in mock_memory.search("legacy orange backend", limit=10, as_of=old.created)
+    }
+    assert old.id in historical_ids
