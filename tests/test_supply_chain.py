@@ -44,25 +44,19 @@ def test_dependabot_covers_every_shipped_dependency_surface() -> None:
     assert all(entry["schedule"]["interval"] == "weekly" for entry in updates)
 
 
-def test_dependabot_respects_mlx_caps_without_blocking_supported_pytest() -> None:
+def test_mlx_lm_floor_replaces_the_transformers_cap() -> None:
+    """mlx-lm <0.32 calls AutoTokenizer.register(str), which transformers >=5.13
+    rejects at import. The floor on mlx-lm is the guard; re-adding a cap on
+    transformers or mlx-vlm would silently pin the stack to stale releases."""
     config = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
 
     uv_update = next(entry for entry in config["updates"] if entry["package-ecosystem"] == "uv")
-    ignored_versions = {
-        entry["dependency-name"]: entry.get("versions", []) for entry in uv_update["ignore"]
-    }
+    ignored = {entry["dependency-name"] for entry in uv_update.get("ignore", [])}
 
-    assert ">=5.13" in ignored_versions["transformers"]
-    assert ">=0.6.5" in ignored_versions["mlx-vlm"]
-    assert "pytest" not in ignored_versions
-    assert any(
-        dependency.startswith("transformers<5.13;") for dependency in project["dependencies"]
-    )
-    assert any(
-        dependency.startswith("mlx-vlm>=0.1.12,<0.6.5;")
-        for dependency in project["optional-dependencies"]["multimodal"]
-    )
+    assert ignored.isdisjoint({"transformers", "mlx-vlm", "pytest"})
+    assert any(dependency.startswith("mlx-lm>=0.32;") for dependency in project["dependencies"])
+    assert not any(dependency.startswith("transformers") for dependency in project["dependencies"])
     assert "pytest>=9.0.3,<10" in project["optional-dependencies"]["dev"]
 
 
@@ -78,11 +72,11 @@ def test_dependency_security_workflow_is_frozen_and_enforcing() -> None:
     assert "uv export --frozen" in workflow
     assert "pip-audit==2.10.1" in workflow
     assert "pip-audit --strict" in workflow
-    assert "actions/setup-node@820762786026740c76f36085b0efc47a31fe5020" in workflow
+    assert "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1" in workflow
     assert "cache-dependency-path: web-chat/package-lock.json" in workflow
     assert "npm ci" in workflow
     assert "npm audit --audit-level=low" in workflow
-    assert "actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294" in workflow
+    assert "actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec" in workflow
     assert "pull_request:" in workflow
     assert "schedule:" in workflow
 
@@ -91,7 +85,7 @@ def test_web_chat_ci_type_checks_and_builds() -> None:
     workflow = (WORKFLOWS / "test.yml").read_text(encoding="utf-8")
 
     assert "web-chat:" in workflow
-    assert "actions/setup-node@820762786026740c76f36085b0efc47a31fe5020" in workflow
+    assert "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1" in workflow
     assert "cache-dependency-path: web-chat/package-lock.json" in workflow
     assert "npm ci" in workflow
     assert "npm run typecheck" in workflow

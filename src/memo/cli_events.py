@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 
 import click
 
@@ -17,7 +18,7 @@ def events_group() -> None:
 @click.argument("payload", required=False)
 @click.option("--expected-epoch", type=int)
 def ingest_cmd(payload: str | None, expected_epoch: int | None) -> None:
-    raw = payload if payload is not None else click.get_text_stream("stdin").read()
+    raw = payload if payload is not None else sys.stdin.read()
     try:
         result = ingest_event(
             json.loads(raw),

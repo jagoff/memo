@@ -17,6 +17,7 @@ import os
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 LEDGER_SCHEMA = "memo.token_meter.sessions.v2"
 
@@ -212,6 +213,7 @@ from memo.dashboard_metrics import GROUNDED_SCORE  # noqa: E402
 
 _CHARS_PER_TOKEN = 4
 
+_TIKTOKEN_ENC: Any
 try:
     import tiktoken  # type: ignore[import-not-found]
 

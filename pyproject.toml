@@ -45,14 +45,12 @@ dependencies = [
     "watchdog>=4.0",
     # MLX runtime — Apple Silicon only. Cap at <1 to avoid silent breakage.
     "mlx>=0.18,<1; sys_platform == 'darwin' and platform_machine == 'arm64'",
-    "mlx-lm>=0.18; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    # >=0.32: earlier releases call AutoTokenizer.register(str) at import,
+    # which transformers >=5.13 rejects — fresh installs crashed on any embed.
+    "mlx-lm>=0.32; sys_platform == 'darwin' and platform_machine == 'arm64'",
     # CPU embedder for the supported non-MLX runtime. Restrict this to Linux:
     # current torch releases do not provide Python 3.13 wheels for Intel macOS.
     "sentence-transformers>=3.0; sys_platform == 'linux'",
-    # transformers 5.13 broke AutoTokenizer.register(str) which mlx-lm (<=0.31.3)
-    # still calls at import — fresh installs crash on any embed. Lift the cap
-    # once mlx-lm ships a release compatible with transformers >=5.13.
-    "transformers<5.13; sys_platform == 'darwin' and platform_machine == 'arm64'",
     # StructMap: AST-based signature extraction for TS/JS (proxy context compression).
     "tree-sitter>=0.23,<1",
     "tree-sitter-typescript>=0.23,<1",
@@ -109,9 +107,7 @@ tantivy = [
 # mlx-whisper audio transcription. Apple Silicon only, ingest-time only.
 # Install: pip install "mlx-memo[multimodal]"
 multimodal = [
-    # mlx-vlm >=0.6.5 requires transformers >=5.14, which conflicts with the
-    # core MLX runtime cap above. Lift both caps together.
-    "mlx-vlm>=0.1.12,<0.6.5; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "mlx-vlm>=0.1.12; sys_platform == 'darwin' and platform_machine == 'arm64'",
     "mlx-whisper>=0.4.1; sys_platform == 'darwin' and platform_machine == 'arm64'",
 ]
 # Optional REST API server (`memo http-api`).
@@ -127,7 +123,7 @@ memo = "memo.cli:main"
 memo-mcp = "memo.server:main"
 
 [build-system]
-requires = ["hatchling==1.32.0"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build]

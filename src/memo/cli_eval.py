@@ -962,7 +962,9 @@ def eval_chat_cmd(corpus: Path, only: str | None) -> None:
         # access_count on the live corpus it queries (see chat_stream's
         # `_track_usage` docstring).
         events = list(chat_stream(mem, str(query.get("question") or ""), _track_usage=False))
-        done = next((e for e in reversed(events) if e.get("type") in {"done", "error"}), {})
+        done: dict[str, Any] = next(
+            (e for e in reversed(events) if e.get("type") in {"done", "error"}), {}
+        )
         rows.append(apply_checks(query, done, int((time.monotonic() - t0) * 1000)))
 
     table = Table(title=f"eval chat — {corpus.name}")
