@@ -12,7 +12,7 @@ permissions:
 jobs:
   slow:
     # MLX slow tests require Apple Silicon — use macos runner for real inference
-    runs-on: macos-14
+    runs-on: macos-15
     # Native Metal calls cannot always be interrupted by pytest-timeout. Keep a
     # hard outer limit so a wedged model never consumes a runner indefinitely.
     timeout-minutes: 45
