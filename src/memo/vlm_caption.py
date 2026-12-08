@@ -20,7 +20,7 @@ import hashlib
 import json
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 __all__ = ["caption_image", "caption_image_cached", "vlm_available"]
 
@@ -86,7 +86,8 @@ def caption_image(image_path: Path, *, max_tokens: int = _CAPTION_MAX_TOKENS) ->
 
         model_name = flag_str("MEMO_VLM_MODEL")
         model, processor, config = _load_model(model_name)
-        prompt = apply_chat_template(processor, config, _CAPTION_PROMPT, num_images=1)
+        # return_messages=False (default) → the rendered template string.
+        prompt = cast(str, apply_chat_template(processor, config, _CAPTION_PROMPT, num_images=1))
         out = generate(
             model, processor, prompt, image=[str(p)], max_tokens=max_tokens, verbose=False
         )

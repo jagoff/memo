@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import sys
 
 import click
 
@@ -29,7 +30,7 @@ def secret() -> None:
 @click.option("--no-confirm", is_flag=True, help="Skip confirmation prompt")
 def save(name: str, kind: str | None, no_confirm: bool) -> None:
     """Save a secret (encrypted)."""
-    stdin = click.get_text_stream("stdin")
+    stdin = sys.stdin
     if stdin.isatty():
         value = click.prompt("Secret value", hide_input=True, show_default=False)
     else:
