@@ -207,11 +207,15 @@ def test_token_count_falls_back_when_the_encoder_raises(monkeypatch):
     should cost accuracy, never the whole run.
     """
     import memo.eval_tokens as et
+    import memo.token_meter as tm
 
     def _boom(_t):
         raise RuntimeError("encoder exploded")
 
-    monkeypatch.setattr(et, "count_tokens_accurate", _boom, raising=False)
+    # count_tokens imports the encoder from token_meter at call time, so the
+    # patch must land there — patching eval_tokens only passed when tiktoken
+    # was absent and the fallback ran anyway.
+    monkeypatch.setattr(tm, "count_tokens_accurate", _boom)
     text = "x" * 41
     assert et.count_tokens(text) == (len(text) + 4 - 1) // 4
 
