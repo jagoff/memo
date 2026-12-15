@@ -72,7 +72,7 @@ def test_dependency_security_workflow_is_frozen_and_enforcing() -> None:
     assert "uv export --frozen" in workflow
     assert "pip-audit==2.10.1" in workflow
     assert "pip-audit --strict" in workflow
-    assert "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1" in workflow
+    assert "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce" in workflow
     assert "cache-dependency-path: web-chat/package-lock.json" in workflow
     assert "npm ci" in workflow
     assert "npm audit --audit-level=low" in workflow
@@ -85,7 +85,7 @@ def test_web_chat_ci_type_checks_and_builds() -> None:
     workflow = (WORKFLOWS / "test.yml").read_text(encoding="utf-8")
 
     assert "web-chat:" in workflow
-    assert "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1" in workflow
+    assert "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce" in workflow
     assert "cache-dependency-path: web-chat/package-lock.json" in workflow
     assert "npm ci" in workflow
     assert "npm run typecheck" in workflow
