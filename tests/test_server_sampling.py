@@ -30,12 +30,13 @@ def mem(tmp_cfg: Config, monkeypatch) -> Memory:
     m.close()
 
 
-def _call(server, tool: str, args: dict[str, Any], handler=None) -> Any:
+def _call(server, tool: str, args: dict[str, Any], handler=None, mode: str = "legacy") -> Any:
+    """Client in handshake-era mode: the 2026-07-28 era has no back-channel."""
     from fastmcp import Client
 
     async def _run():
         kwargs = {"sampling_handler": handler} if handler is not None else {}
-        async with Client(server, **kwargs) as c:
+        async with Client(server, mode=mode, **kwargs) as c:
             res = await c.call_tool(tool, args)
             return res.data
 
@@ -52,6 +53,26 @@ def test_memo_ask_samples_client_model(mem: Memory, monkeypatch):
     out = _call(server, "memo_ask", {"question": "what is the stub fact?"}, handler=handler)
     assert out["synthesizer"].startswith("client:")
     assert "CLIENT SYNTH ANSWER" in str(out.get("answer", ""))
+
+
+def test_memo_ask_modern_protocol_never_samples(mem: Memory, monkeypatch):
+    monkeypatch.setenv("MEMO_SAMPLING_SYNTH_ENABLED", "1")
+    monkeypatch.setattr("memo.platform_detect.mlx_available", lambda: True)
+    monkeypatch.setattr("memo.llm.MLXChat.__init__", lambda self, *args, **kwargs: None)
+    monkeypatch.setattr(
+        "memo.llm.MLXChat.chat",
+        lambda self, model, messages, options=None: {"message": {"content": "MLX ANSWER"}},
+    )
+    calls: list[Any] = []
+
+    async def handler(messages, params, context):
+        calls.append(messages)
+        return "CLIENT SYNTH ANSWER"
+
+    server = build_server(mem)
+    out = _call(server, "memo_ask", {"question": "what is the stub fact?"}, handler, mode="auto")
+    assert calls == []
+    assert out["synthesizer"].startswith("mlx:")
 
 
 def test_memo_ask_falls_back_to_mlx_without_handler(mem: Memory, monkeypatch):

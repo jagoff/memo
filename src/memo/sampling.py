@@ -138,7 +138,12 @@ def make_bridge(
     timeout_s: float,
     max_tokens: int,
 ) -> Sampler:
-    """Build a sync Sampler that bridges to ``ctx.sample()`` on ``loop``.
+    """Build a sync Sampler that bridges to MCP ``sampling/createMessage`` on ``loop``.
+
+    fastmcp 4 dropped ``ctx.sample()`` (server-initiated sampling is deprecated
+    in MCP, SEP-2577), so this calls the SDK session's ``create_message``
+    directly. It only works on handshake-era connections; ``state_from_ctx``
+    never builds a bridge for a 2026-07-28 one.
 
     The returned callable runs in a worker thread (synthesis code is sync);
     it schedules the coroutine on the server event loop and blocks up to
@@ -146,30 +151,40 @@ def make_bridge(
     ``SamplingChat`` turns it into the sticky MLX fallback.
     """
     import asyncio
+    import warnings
+
+    import mcp.types
+    from mcp.shared.exceptions import MCPDeprecationWarning
 
     def _sample(messages: list[dict[str, str]], options: dict[str, Any]) -> str:
         system_parts = [m["content"] for m in messages if m.get("role") == "system"]
         convo = [m["content"] for m in messages if m.get("role") != "system"]
         opts = options or {}
         want = int(opts.get("num_predict") or opts.get("max_tokens") or max_tokens)
-        fut = asyncio.run_coroutine_threadsafe(
-            ctx.sample(
-                convo or [""],
+        sampling_messages = [
+            mcp.types.SamplingMessage(role="user", content=mcp.types.TextContent(text=text))
+            for text in (convo or [""])
+        ]
+        with warnings.catch_warnings():
+            # Deprecated upstream (SEP-2577) but still served by handshake-era clients.
+            warnings.simplefilter("ignore", MCPDeprecationWarning)
+            coro = ctx.session.create_message(
+                sampling_messages,
+                max_tokens=min(want, max_tokens),
                 system_prompt="\n\n".join(system_parts) or None,
                 temperature=opts.get("temperature"),
-                max_tokens=min(want, max_tokens),
-            ),
-            loop,
-        )
+                related_request_id=ctx.request_id,
+            )
+        fut = asyncio.run_coroutine_threadsafe(coro, loop)
         try:
             result = fut.result(timeout=timeout_s)
         except BaseException:
             if not fut.done():
                 fut.cancel()
             raise
-        text = getattr(result, "text", None)
+        text = getattr(result.content, "text", None)
         if not isinstance(text, str) or not text:
-            text = str(getattr(result, "content", "") or result)
+            text = str(result.content or result)
         return text
 
     return _sample
@@ -192,6 +207,13 @@ def state_from_ctx(ctx: Any) -> SamplingState | None:
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
+        return None
+    from mcp_types.version import MODERN_PROTOCOL_VERSIONS
+
+    # The 2026-07-28 protocol era has no back-channel for server-initiated
+    # requests: createMessage could never be delivered. Stay local up front.
+    rc = getattr(ctx, "request_context", None)
+    if rc is not None and getattr(rc, "protocol_version", None) in MODERN_PROTOCOL_VERSIONS:
         return None
     try:
         caps = ctx.session.client_params.capabilities

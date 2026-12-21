@@ -6,7 +6,9 @@ for each gated tool, plus decline-signal on/off and ungated-tools-never-elicit.
 
 Uses an in-process `fastmcp.Client(server, elicitation_handler=...)`: omitting
 the handler makes the client NOT advertise the elicitation capability — that
-IS the fail-open fixture.
+IS the fail-open fixture. The client runs in `mode="legacy"` (handshake era):
+the 2026-07-28 era has no server->client back-channel, so elicitation can
+only be exercised there; the modern era is covered as its own fail-open case.
 """
 
 from __future__ import annotations
@@ -38,12 +40,14 @@ def _reset_transport_elicit_mark(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(se, "_TRANSPORT_ELICIT_UNSUPPORTED", False)
 
 
-def _call(server: Any, tool: str, args: dict[str, Any], handler: Any = None) -> Any:
+def _call(
+    server: Any, tool: str, args: dict[str, Any], handler: Any = None, mode: str = "legacy"
+) -> Any:
     from fastmcp import Client
 
     async def _run() -> Any:
         kwargs = {"elicitation_handler": handler} if handler is not None else {}
-        async with Client(server, **kwargs) as c:
+        async with Client(server, mode=mode, **kwargs) as c:
             res = await c.call_tool(tool, args)
             return res.data
 
@@ -249,6 +253,18 @@ def test_gated_no_handler_fail_open(name, mock_memory, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("name", sorted(SCENARIOS))
+def test_gated_modern_protocol_fail_open(name, mock_memory, tmp_path, monkeypatch):
+    """2026-07-28 era has no back-channel: proceed unconfirmed, never brick."""
+    scn, args, destroyed, server = _arm(name, mock_memory, tmp_path, monkeypatch)
+    calls: list[str] = []
+    data = _call(server, scn.tool, args, handler=_result_handler("decline", calls), mode="auto")
+    assert calls == []  # the question is never sent
+    assert scn.accept_ok(data), data
+    if destroyed is not None:
+        assert destroyed()
+
+
+@pytest.mark.parametrize("name", sorted(SCENARIOS))
 def test_gated_flag_off_never_elicits(name, mock_memory, tmp_path, monkeypatch):
     monkeypatch.setenv("MEMO_ELICIT_CONFIRM", "0")
     scn, args, destroyed, server = _arm(name, mock_memory, tmp_path, monkeypatch)
@@ -335,11 +351,12 @@ def test_gated_accept_form_cancel_choice_aborts(name, mock_memory, tmp_path, mon
 
 
 def test_gated_schema_invalid_accept_aborts(mock_memory, tmp_path, monkeypatch):
-    """Accept content outside the enum raises ValidationError server-side;
-    the gate maps it to a cancel-abort instead of bricking the tool."""
+    """Accept content outside the enum: the fastmcp 4 client validates it
+    against the schema and answers with an error, so the server sees a
+    mid-flight MCPError -> error-abort. Nothing is destroyed either way."""
     scn, args, destroyed, server = _arm("memo_delete", mock_memory, tmp_path, monkeypatch)
     data = _call(server, scn.tool, args, handler=_accept_handler("yes"))
-    assert data == {"ok": False, "aborted": "cancelled"}
+    assert data == {"ok": False, "aborted": "error"}
     assert destroyed is not None and not destroyed()
     assert _signal_count(mock_memory) == 0
 
@@ -365,14 +382,36 @@ class _FakeCtx:
     def __init__(self, error_code: int) -> None:
         self.error_code = error_code
         self.session = _FakeSession()
+        self.request_context = None
         self.elicit_calls = 0
 
     async def elicit(self, message: str, response_type: Any = None) -> Any:
-        import mcp.types
-        from mcp.shared.exceptions import McpError
+        from mcp.shared.exceptions import MCPError
 
         self.elicit_calls += 1
-        raise McpError(mcp.types.ErrorData(code=self.error_code, message="probe"))
+        raise MCPError(code=self.error_code, message="probe")
+
+
+class _InvalidAnswerCtx(_FakeCtx):
+    """A client that does NOT validate its answer: the server-side parse fails."""
+
+    async def elicit(self, message: str, response_type: Any = None) -> Any:
+        from pydantic import BaseModel
+
+        class _Answer(BaseModel):
+            value: int
+
+        self.elicit_calls += 1
+        _Answer.model_validate({"value": "yes"})  # raises ValidationError
+
+
+def test_confirm_unvalidated_invalid_answer_cancels():
+    """Schema-invalid accept that reaches the server maps to a cancel-abort."""
+    from memo.server_elicit import confirm_destructive
+
+    ctx = _InvalidAnswerCtx(0)
+    out = asyncio.run(confirm_destructive(ctx, action="delete", detail="d"))  # type: ignore[arg-type]
+    assert (out.outcome, out.proceed) == ("cancelled", False)
 
 
 def test_confirm_method_not_found_fails_open():

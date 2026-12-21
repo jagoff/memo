@@ -7,7 +7,7 @@ annotation): the gate list is private to the server code and client-facing
 annotations are unchanged. The gate is **fail-open before asking**: a client
 without the elicitation capability (headless SDK clients, old CLIs) proceeds
 exactly as before — an unguarded ``ctx.elicit`` against such a client raises
-``McpError`` and would brick the tool, so the capability check runs FIRST.
+``MCPError`` and would brick the tool, so the capability check runs FIRST.
 The HTTP daemon in ``json_response`` mode cannot deliver a mid-call
 server->client request at all (the SDK discards it and the call deadlocks),
 so ``server.py`` marks that transport via
@@ -60,7 +60,7 @@ Outcome = Literal["accepted", "declined", "cancelled", "unsupported", "disabled"
 # Set by server.py when the serving transport cannot deliver a mid-call
 # server->client request (HTTP daemon in json_response mode: the SDK's
 # streamable_http JSON path discards elicitation/create, the call deadlocks,
-# and the eventual disconnect surfaces as an McpError). Checked BEFORE the
+# and the eventual disconnect surfaces as an MCPError). Checked BEFORE the
 # capability check because check_client_capability is client-declared and
 # transport-blind.
 _TRANSPORT_ELICIT_UNSUPPORTED = False
@@ -122,10 +122,20 @@ async def confirm_destructive(ctx: Context | None, *, action: str, detail: str) 
     if ctx is None:  # defensive: FastMCP injects ctx inside a request context
         return ElicitOutcome("unsupported", proceed=True)
 
+    from mcp_types.version import MODERN_PROTOCOL_VERSIONS
+
+    # The 2026-07-28 protocol era has no back-channel for server-initiated
+    # requests: fastmcp 4 raises ToolError from ctx.elicit on those
+    # connections, which would brick the tool. Same as a client without the
+    # capability — skip BEFORE eliciting.
+    rc = ctx.request_context
+    if rc is not None and rc.protocol_version in MODERN_PROTOCOL_VERSIONS:
+        return ElicitOutcome("unsupported", proceed=True)
+
     import mcp.types
 
     # Capability check FIRST: ctx.elicit against a non-elicitation client
-    # raises McpError -> ToolError, which would brick the tool for every
+    # raises MCPError -> ToolError, which would brick the tool for every
     # non-elicitation client (headless SDKs, daemons, old CLIs).
     supported = ctx.session.check_client_capability(
         mcp.types.ClientCapabilities(elicitation=mcp.types.ElicitationCapability())
@@ -138,7 +148,7 @@ async def confirm_destructive(ctx: Context | None, *, action: str, detail: str) 
         CancelledElicitation,
         DeclinedElicitation,
     )
-    from mcp.shared.exceptions import McpError
+    from mcp.shared.exceptions import MCPError
     from pydantic import ValidationError
 
     # Untrusted fragments (titles, repo names) are sanitized at their build
@@ -150,7 +160,7 @@ async def confirm_destructive(ctx: Context | None, *, action: str, detail: str) 
         # the @overload defs break mypy's overload chain, so it only sees the
         # `None` overload. Runtime behavior is probe-verified.
         result = await ctx.elicit(detail, response_type=[action, "cancel"])  # type: ignore[arg-type]
-    except McpError as exc:
+    except MCPError as exc:
         if exc.error.code == mcp.types.METHOD_NOT_FOUND:
             # The client advertised the capability but rejected the request
             # up-front — equivalent to not having it. Fail-open.
