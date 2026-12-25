@@ -30,9 +30,14 @@ jobs:
           uv export --frozen --no-dev --all-extras --no-extra dev \
             --no-emit-project --output-file /tmp/memo-requirements.txt
       - name: Audit known Python vulnerabilities
+        # CVE-2026-137940 (pillow ImageMath div/mod hardware exception): no
+        # patched release yet (2026-12-25). Pillow only arrives via the [http]
+        # extra and memo never calls ImageMath. Remove the ignore once a fixed
+        # pillow ships and the lock picks it up.
         run: |
           uv tool run --from pip-audit==2.10.1 \
             pip-audit --strict --disable-pip --require-hashes \
+              --ignore-vuln CVE-2026-137940 \
               --requirement /tmp/memo-requirements.txt
 
   web-chat-audit:
