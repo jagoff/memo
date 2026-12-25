@@ -144,27 +144,42 @@ def test_grounding_chat_fails_open_when_mlx_unavailable():
 # --- Task 2: bridge + state_from_ctx -----------------------------------------
 
 
-def test_make_bridge_joins_messages_and_calls_ctx_sample():
+def _bridge_ctx(create_message: Any) -> Any:
+    """Duck-typed Context: the bridge only touches session.create_message + request_id."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(session=SimpleNamespace(create_message=create_message), request_id="r1")
+
+
+def _result(text: str) -> Any:
+    from types import SimpleNamespace
+
+    return SimpleNamespace(content=SimpleNamespace(text=text))
+
+
+def test_make_bridge_joins_messages_and_calls_create_message():
     import asyncio
 
     from memo.sampling import make_bridge
 
     captured: dict[str, Any] = {}
 
-    class _FakeResult:
-        text = "BRIDGED"
-
-    class _FakeCtx:
-        async def sample(self, messages, *, system_prompt=None, temperature=None, max_tokens=None):
-            captured["messages"] = messages
-            captured["system_prompt"] = system_prompt
-            captured["temperature"] = temperature
-            captured["max_tokens"] = max_tokens
-            return _FakeResult()
+    async def create_message(
+        messages, *, max_tokens, system_prompt=None, temperature=None, related_request_id=None
+    ):
+        captured["messages"] = [m.content.text for m in messages]
+        captured["roles"] = {m.role for m in messages}
+        captured["system_prompt"] = system_prompt
+        captured["temperature"] = temperature
+        captured["max_tokens"] = max_tokens
+        captured["related_request_id"] = related_request_id
+        return _result("BRIDGED")
 
     async def _run() -> str:
         loop = asyncio.get_running_loop()
-        sampler = make_bridge(_FakeCtx(), loop=loop, timeout_s=5.0, max_tokens=2000)
+        sampler = make_bridge(
+            _bridge_ctx(create_message), loop=loop, timeout_s=5.0, max_tokens=2000
+        )
         msgs = [
             {"role": "system", "content": "sys prompt"},
             {"role": "user", "content": "hello"},
@@ -179,6 +194,8 @@ def test_make_bridge_joins_messages_and_calls_ctx_sample():
     assert "prior" in captured["messages"]
     assert captured["temperature"] == 0.2
     assert captured["max_tokens"] == 512  # min(num_predict, cap)
+    assert captured["roles"] == {"user"}
+    assert captured["related_request_id"] == "r1"
 
 
 def test_make_bridge_caps_max_tokens():
@@ -188,17 +205,13 @@ def test_make_bridge_caps_max_tokens():
 
     captured: dict[str, Any] = {}
 
-    class _FakeResult:
-        text = "OK"
-
-    class _FakeCtx:
-        async def sample(self, messages, *, system_prompt=None, temperature=None, max_tokens=None):
-            captured["max_tokens"] = max_tokens
-            return _FakeResult()
+    async def create_message(messages, *, max_tokens, **kwargs):
+        captured["max_tokens"] = max_tokens
+        return _result("OK")
 
     async def _run() -> str:
         loop = asyncio.get_running_loop()
-        sampler = make_bridge(_FakeCtx(), loop=loop, timeout_s=5.0, max_tokens=100)
+        sampler = make_bridge(_bridge_ctx(create_message), loop=loop, timeout_s=5.0, max_tokens=100)
         return await asyncio.to_thread(
             sampler, [{"role": "user", "content": "q"}], {"num_predict": 9999}
         )
@@ -241,8 +254,10 @@ def test_make_bridge_cancels_timed_out_sample_before_fallback_completes(monkeypa
         def __init__(self) -> None:
             self.release = asyncio.Event()
             self.cancelled = threading.Event()
+            self.session = self
+            self.request_id = "r1"
 
-        async def sample(self, *args, **kwargs):
+        async def create_message(self, *args, **kwargs):
             started.set()
             try:
                 await self.release.wait()
@@ -250,7 +265,7 @@ def test_make_bridge_cancels_timed_out_sample_before_fallback_completes(monkeypa
                 self.cancelled.set()
                 raise
             completions.append("client")
-            return type("Result", (), {"text": "TOO LATE"})()
+            return _result("TOO LATE")
 
     class _Fallback:
         def chat(self, model, messages, options=None):
@@ -284,14 +299,11 @@ def test_make_bridge_does_not_cancel_successful_future(monkeypatch):
 
     from memo.sampling import make_bridge
 
-    class _Result:
-        text = "DONE"
-
     class _CompletedFuture:
         cancel_calls = 0
 
         def result(self, timeout):
-            return _Result()
+            return _result("DONE")
 
         def done(self):
             return True
@@ -307,11 +319,10 @@ def test_make_bridge_does_not_cancel_successful_future(monkeypatch):
 
     monkeypatch.setattr(asyncio, "run_coroutine_threadsafe", _schedule)
 
-    class _FakeCtx:
-        async def sample(self, *args, **kwargs):  # pragma: no cover - closed by scheduler stub
-            return _Result()
+    async def create_message(*args, **kwargs):  # pragma: no cover - closed by scheduler stub
+        return _result("DONE")
 
-    sampler = make_bridge(_FakeCtx(), loop=object(), timeout_s=1.0, max_tokens=10)
+    sampler = make_bridge(_bridge_ctx(create_message), loop=object(), timeout_s=1.0, max_tokens=10)
 
     assert sampler([{"role": "user", "content": "question"}], {}) == "DONE"
     assert future.cancel_calls == 0
@@ -344,8 +355,7 @@ def test_state_from_ctx_builds_state_when_enabled(monkeypatch):
     monkeypatch.setenv("MEMO_SAMPLING_MAX_CALLS", "5")
 
     class _FakeCtx:
-        async def sample(self, *a, **k):  # pragma: no cover - not called here
-            raise AssertionError
+        """No request_context / session: introspection doubt -> state is built."""
 
     async def _run():
         return state_from_ctx(_FakeCtx())

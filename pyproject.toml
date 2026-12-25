@@ -32,7 +32,7 @@ dependencies = [
     # filtering the store relies on is alpha API — cap below 0.2 to avoid
     # silent breakage on an upstream change. Tested against 0.1.9.
     "sqlite-vec>=0.1.9,<0.2",
-    "fastmcp>=0.5,<4",  # Cap at <4: 3.4.2 patches 9 CVEs
+    "fastmcp>=4.2.7,<5",
     "python-frontmatter>=1.1",
     # YAML config writers (Continue block file, Goose extensions merge) in install-mcp.
     "pyyaml>=6.0",
@@ -76,7 +76,7 @@ dev = [
     # Starlette >=1.3 deprecates the legacy httpx TestClient transport.
     "httpx2>=2.5,<3",
     "freezegun>=1.5",
-    "ruff==0.17.6",
+    "ruff==0.17.8",
     "mypy>=1.10",
     "types-PyYAML>=6.0",
 ]
@@ -232,7 +232,10 @@ module = ["frontmatter", "sqlite_vec", "Quartz", "Vision", "Foundation",
           # inside a try/except ImportError and returns None when it is absent
           # ("No-op without the [http] extra", see transforms/pixel.py), so a
           # runtime without it is a supported configuration, not a broken one.
-          "PIL", "PIL.*"]
+          "PIL", "PIL.*",
+          # httpx — same [http] extra (the proxy's upstream client). fastmcp 3
+          # pulled it in transitively; fastmcp 4 depends on httpx2 instead.
+          "httpx", "httpx.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
