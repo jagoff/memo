@@ -100,16 +100,8 @@ class ElicitOutcome:
     proceed: bool
 
 
-async def confirm_destructive(ctx: Context | None, *, action: str, detail: str) -> ElicitOutcome:
-    """Ask the client to confirm an irreversible operation.
-
-    ``detail`` is the elicitation message and must state the blast radius.
-    ``action`` is the affirmative choice word; the client picks between it
-    and "cancel". Fail-open BEFORE asking (flag off, transport can't carry
-    elicitation, client lacks the capability, up-front Method-not-found);
-    fail-closed AFTER asking (mid-flight error or an uninterpretable answer
-    aborts — an irreversible op never runs on a question with no answer).
-    """
+def _skip_before_asking(ctx: Context | None) -> ElicitOutcome | None:
+    """Fail-open outcome when the question must not be asked at all, else None."""
     from memo.flags import flag_bool
 
     if not flag_bool("MEMO_ELICIT_CONFIRM"):
@@ -131,6 +123,23 @@ async def confirm_destructive(ctx: Context | None, *, action: str, detail: str) 
     rc = ctx.request_context
     if rc is not None and rc.protocol_version in MODERN_PROTOCOL_VERSIONS:
         return ElicitOutcome("unsupported", proceed=True)
+    return None
+
+
+async def confirm_destructive(ctx: Context | None, *, action: str, detail: str) -> ElicitOutcome:
+    """Ask the client to confirm an irreversible operation.
+
+    ``detail`` is the elicitation message and must state the blast radius.
+    ``action`` is the affirmative choice word; the client picks between it
+    and "cancel". Fail-open BEFORE asking (flag off, transport can't carry
+    elicitation, client lacks the capability, up-front Method-not-found);
+    fail-closed AFTER asking (mid-flight error or an uninterpretable answer
+    aborts — an irreversible op never runs on a question with no answer).
+    """
+    skipped = _skip_before_asking(ctx)
+    if skipped is not None:
+        return skipped
+    assert ctx is not None  # _skip_before_asking returns an outcome for None
 
     import mcp.types
 

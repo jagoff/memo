@@ -232,7 +232,10 @@ module = ["frontmatter", "sqlite_vec", "Quartz", "Vision", "Foundation",
           # inside a try/except ImportError and returns None when it is absent
           # ("No-op without the [http] extra", see transforms/pixel.py), so a
           # runtime without it is a supported configuration, not a broken one.
-          "PIL", "PIL.*"]
+          "PIL", "PIL.*",
+          # httpx — same [http] extra (the proxy's upstream client). fastmcp 3
+          # pulled it in transitively; fastmcp 4 depends on httpx2 instead.
+          "httpx", "httpx.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
